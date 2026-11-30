@@ -119,19 +119,25 @@ test('a member can register from the portal, get approved, and edit their contac
         ->assertOk()
         ->assertInertia(fn (Assert $page) => $page->component('member/portal')->where('member', null));
 
-    $this->actingAs($user)->post(route('member.portal.store'), [
-        'first_name' => 'Eric',
-        'last_name' => 'Mugisha',
-        'phone' => '+250788222333',
-        'baptized' => false,
-    ])->assertSessionHasNoErrors();
+    $this->actingAs($user)->post(route('member.portal.store'), portalRegistrationPayload([
+        'family' => ['spouse_name' => 'Grace Mugisha', 'children' => [['name' => 'Noah', 'date_of_birth' => '2015-06-01']]],
+    ]))->assertSessionHasNoErrors();
 
     $member = Member::where('user_id', $user->id)->firstOrFail();
-    expect($member->status)->toBe('Pending')->and($member->email)->toBe($user->email);
+    expect($member->status)->toBe('Pending')
+        ->and($member->email)->toBe($user->email)
+        ->and($member->reg_ref)->not->toBeNull()
+        ->and($member->emergency_relation)->toBe('Spouse')
+        ->and($member->family['children'][0]['name'])->toBe('Noah');
 
     // Cannot register twice
-    $this->actingAs($user)->post(route('member.portal.store'), ['first_name' => 'A', 'last_name' => 'B'])
+    $this->actingAs($user)->post(route('member.portal.store'), portalRegistrationPayload())
         ->assertSessionHasErrors('first_name');
+
+    // Not approved yet: the registration status only, and no portal actions
+    $this->actingAs($user)->get(route('member.portal'))
+        ->assertInertia(fn (Assert $page) => $page->where('member.status', 'Pending')->where('portal', null));
+    $this->actingAs($user)->patch(route('member.portal.update'), ['city' => 'Musanze'])->assertForbidden();
 
     // Staff approval also approves the login account
     $admin = userWithRole(RoleEnum::ADMIN->value);
@@ -142,6 +148,44 @@ test('a member can register from the portal, get approved, and edit their contac
     $this->actingAs($user)->patch(route('member.portal.update'), ['city' => 'Musanze', 'status' => 'Active'])
         ->assertSessionHasNoErrors();
     expect($member->fresh())->city->toBe('Musanze')->status->toBe('Approved');
+});
+
+test('a login whose membership is not approved gets no portal data or portal actions', function (string $status) {
+    $user = userWithRole(RoleEnum::MEMBER->value);
+    Member::create(memberPayload(['email' => $user->email, 'user_id' => $user->id, 'status' => $status, 'reg_ref' => Member::nextRegRef()]));
+
+    $this->actingAs($user)->get(route('member.portal'))
+        ->assertOk()
+        ->assertInertia(fn (Assert $page) => $page->where('member.status', $status)->where('portal', null));
+
+    $this->actingAs($user)->post(route('member.portal.prayer'), ['category' => 'Financial', 'request' => 'Please pray for my family.'])->assertForbidden();
+    $this->actingAs($user)->post(route('member.portal.document'), ['document_type' => 'Membership Certificate'])->assertForbidden();
+    $this->actingAs($user)->patch(route('member.portal.update'), ['city' => 'Musanze'])->assertForbidden();
+    $this->actingAs($user)->get(route('member.portal.giving-statement'))->assertForbidden();
+})->with(['Pending', 'Under Review']);
+
+test('a staff login whose email is already on a member record gets an error, not a server error', function () {
+    $staff = userWithRole(RoleEnum::PASTOR->value);
+    $existing = Member::create(memberPayload(['email' => $staff->email]));
+
+    $this->actingAs($staff)->get(route('member.portal'))
+        ->assertInertia(fn (Assert $page) => $page->where('member', null)->where('emailTaken', true));
+
+    $this->actingAs($staff)->post(route('member.portal.store'), portalRegistrationPayload())
+        ->assertSessionHasErrors('email');
+
+    // F05: the staff login is never linked to the record automatically.
+    expect(Member::where('email', $staff->email)->count())->toBe(1)
+        ->and($existing->fresh()->user_id)->toBeNull();
+});
+
+test('portal registration requires the same details as the public form', function () {
+    $user = userWithRole(RoleEnum::MEMBER->value);
+
+    $this->actingAs($user)->post(route('member.portal.store'), ['first_name' => 'Eric', 'last_name' => 'Mugisha'])
+        ->assertSessionHasErrors(['gender', 'date_of_birth', 'phone', 'address', 'city', 'country', 'emergency_name', 'consent']);
+
+    expect(Member::where('user_id', $user->id)->exists())->toBeFalse();
 });
 
 test('portal links a staff-created record by email', function () {

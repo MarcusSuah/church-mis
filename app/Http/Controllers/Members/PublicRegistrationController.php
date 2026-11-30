@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Members;
 
+use App\Concerns\MemberRegistrationRules;
 use App\Concerns\PasswordValidationRules;
 use App\Http\Controllers\Controller;
 use App\Models\Member;
@@ -9,6 +10,7 @@ use App\Support\MemberEmails;
 use App\Support\Notifier;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -19,7 +21,7 @@ use Inertia\Response;
  */
 class PublicRegistrationController extends Controller
 {
-    use PasswordValidationRules;
+    use MemberRegistrationRules, PasswordValidationRules;
 
     public function create(): Response
     {
@@ -40,67 +42,21 @@ class PublicRegistrationController extends Controller
 
     public function store(Request $request): RedirectResponse
     {
+        $this->refuseExistingRegistration((string) $request->input('email'));
+
         $validated = $request->validate([
-            // Step 1 — personal
-            'photo' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:5120'],
-            'first_name' => ['required', 'string', 'max:100'],
-            'middle_name' => ['nullable', 'string', 'max:100'],
-            'last_name' => ['required', 'string', 'max:100'],
-            'gender' => ['required', 'in:Male,Female'],
-            'date_of_birth' => ['required', 'date', 'before:today'],
-            'marital_status' => ['nullable', 'in:Single,Married,Widowed,Divorced'],
-            'nationality' => ['nullable', 'string', 'max:100'],
-            'phone' => ['required', 'string', 'max:30'],
-            'alt_phone' => ['nullable', 'string', 'max:30'],
+            ...$this->memberRegistrationRules(),
             'email' => ['required', 'email', 'max:255', 'unique:members,email'],
             // Used to sign in once staff approve the registration.
             'password' => $this->passwordRules(),
-            'address' => ['required', 'string', 'max:255'],
-            'city' => ['required', 'string', 'max:100'],
-            'state' => ['nullable', 'string', 'max:100'],
-            'country' => ['required', 'string', 'max:100'],
-            // Step 2 — church
-            'membership_type' => ['required', 'in:Regular Member,Associate Member,Junior Member,Transfer Member'],
-            'previous_church' => ['nullable', 'string', 'max:150'],
-            'previous_denomination' => ['nullable', 'string', 'max:100'],
-            'baptized' => ['boolean'],
-            'baptism_date' => ['nullable', 'date', 'before_or_equal:today'],
-            'communion_participant' => ['boolean'],
-            'interests' => ['nullable', 'string', 'max:255'],
-            // Step 3 — family
-            'family' => ['nullable', 'array'],
-            'family.spouse_name' => ['nullable', 'string', 'max:150'],
-            'family.spouse_is_member' => ['nullable', 'boolean'],
-            'family.children' => ['nullable', 'array', 'max:20'],
-            'family.children.*.name' => ['required', 'string', 'max:150'],
-            'family.children.*.date_of_birth' => ['nullable', 'date', 'before:tomorrow'],
-            // Step 4 — emergency & additional
-            'emergency_name' => ['required', 'string', 'max:150'],
-            'emergency_phone' => ['required', 'string', 'max:30'],
-            'emergency_relation' => ['required', 'string', 'max:50'],
-            'occupation' => ['nullable', 'string', 'max:100'],
-            'employer' => ['nullable', 'string', 'max:150'],
-            'skills' => ['nullable', 'string', 'max:1000'],
-            'notes' => ['nullable', 'string', 'max:2000'],
-            'consent' => ['accepted'],
         ], [
+            ...$this->memberRegistrationMessages(),
             'email.unique' => 'A registration with this email already exists. Contact the church office if you need help.',
-            'consent.accepted' => 'Please confirm the information is accurate and agree to the privacy notice.',
         ]);
 
-        $photoUrl = $request->hasFile('photo')
-            ? asset('storage/'.$request->file('photo')->store('uploads/members', 'public'))
-            : null;
-
         $member = new Member([
-            ...collect($validated)->except(['photo', 'consent', 'password'])->all(),
-            'photo_url' => $photoUrl,
-            'baptized' => $request->boolean('baptized'),
-            'communion_participant' => $request->boolean('communion_participant'),
-            'baptism_date' => $request->boolean('baptized') ? ($validated['baptism_date'] ?? null) : null,
-            'status' => 'Pending',
+            ...$this->memberRegistrationAttributes($validated, $request->file('photo')),
             'reg_ref' => Member::nextRegRef(),
-            'date_joined' => now()->toDateString(),
         ]);
         // Hashed by the model cast; moved onto the login when staff approve the member.
         $member->forceFill(['pending_password' => $validated['password']])->save();
@@ -124,5 +80,29 @@ class PublicRegistrationController extends Controller
         ]);
 
         return back();
+    }
+
+    /**
+     * Someone registering again with the email of a registration still awaiting review,
+     * or of a suspended, inactive or rejected membership, is told why (shown as a popup).
+     * Other existing emails get the usual "already exists" message from validation.
+     */
+    private function refuseExistingRegistration(string $email): void
+    {
+        $status = $email !== '' ? Member::where('email', $email)->value('status') : null;
+
+        if (in_array($status, Member::AWAITING_REVIEW, true)) {
+            throw ValidationException::withMessages([
+                'email' => 'A registration with this email is already awaiting approval.',
+                'pending_approval' => Member::PENDING_APPROVAL,
+            ]);
+        }
+
+        if ($lockout = Member::LOCKED_OUT[$status] ?? null) {
+            throw ValidationException::withMessages([
+                'email' => 'This email belongs to a membership that is not active.',
+                'account' => $lockout,
+            ]);
+        }
     }
 }

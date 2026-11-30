@@ -9,6 +9,7 @@ import {
     ShieldCheck,
 } from 'lucide-react';
 import { useState } from 'react';
+import AccountStatusDialog from '@/components/account-status-dialog';
 import RegistrationWizard from '@/components/members/registration-wizard';
 import { login } from '@/routes';
 
@@ -29,6 +30,9 @@ export default function PublicMemberRegistration({ church, services }: Props) {
     return (
         <div className="flex min-h-screen flex-col bg-background">
             <Head title="Member Registration" />
+
+            {/* This email's registration is awaiting approval, or its membership is not active. */}
+            <AccountStatusDialog />
 
             {/* Top bar */}
             <header className="border-b border-border bg-card">

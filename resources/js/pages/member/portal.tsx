@@ -3,8 +3,8 @@ import { useState } from 'react';
 import MemberProfileCard from '@/components/member-portal/member-profile-card';
 import PortalTabs from '@/components/member-portal/portal-tabs';
 import {
-    RegistrationForm,
-    StatusBanner,
+    PortalRegistration,
+    RegistrationStatus,
 } from '@/components/member-portal/registration-form';
 import type {
     PortalData,
@@ -13,14 +13,16 @@ import type {
     PortalTab,
 } from '@/components/member-portal/types';
 import Icon from '@/components/ssbcms/AppIcon';
-import type { Member } from '@/types';
 
 type Props = {
     user: { name: string; email: string };
     member: PortalMember | null;
+    /** Only sent once the membership is approved (Approved / Active). */
     portal: PortalData | null;
+    /** No member record, but another record already uses this login's email. */
+    emailTaken: boolean;
     tab: string;
-    church: { name: string; currency: string };
+    church: { name: string; email: string | null; currency: string };
     options: PortalOptions;
 };
 
@@ -37,6 +39,7 @@ export default function MemberPortal({
     user,
     member,
     portal,
+    emailTaken,
     tab,
     church,
     options,
@@ -56,16 +59,6 @@ export default function MemberPortal({
         url.searchParams.set('tab', t);
         window.history.replaceState(window.history.state, '', url);
     };
-
-    const awaitingReview =
-        member &&
-        [
-            'Pending',
-            'Under Review',
-            'Rejected',
-            'Suspended',
-            'Inactive',
-        ].includes(member.status);
 
     return (
         <div className="p-4 lg:p-6 xl:p-8">
@@ -94,16 +87,16 @@ export default function MemberPortal({
                 </div>
             </div>
 
-            {!member || !portal ? (
-                <RegistrationForm user={{ ...user, status: null }} />
+            {!member ? (
+                <PortalRegistration
+                    account={user}
+                    church={church}
+                    emailTaken={emailTaken}
+                />
+            ) : !portal ? (
+                <RegistrationStatus member={member} church={church} />
             ) : (
                 <div className="space-y-6">
-                    {awaitingReview && (
-                        <StatusBanner
-                            status={member.status as Member['status']}
-                        />
-                    )}
-
                     <MemberProfileCard
                         member={member}
                         portal={portal}

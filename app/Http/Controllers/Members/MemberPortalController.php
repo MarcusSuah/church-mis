@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Members;
 
+use App\Concerns\MemberRegistrationRules;
 use App\Http\Controllers\Controller;
 use App\Models\Announcement;
 use App\Models\AttendanceRecord;
@@ -27,6 +28,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -34,9 +36,19 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 /**
  * Self-service area: a member sees only their own record, attendance,
  * giving (tithes + offerings + donations), prayer requests and documents.
+ *
+ * The portal opens only once the membership is Approved or Active. Before
+ * that, a signed-in user sees the registration form (no member record yet)
+ * or the status of their registration (awaiting review), and nothing else.
  */
 class MemberPortalController extends Controller
 {
+    use MemberRegistrationRules;
+
+    private const EMAIL_TAKEN_MESSAGE = 'A membership record with your email address already exists. Please contact the church office so they can link it to your account.';
+
+    private const NOT_APPROVED_MESSAGE = 'Your member portal opens once your membership has been approved by the church office.';
+
     /** Fields a member may edit about themselves once registered. */
     private const SELF_EDITABLE = [
         'phone', 'alt_phone', 'address', 'city', 'state', 'country',
@@ -51,9 +63,12 @@ class MemberPortalController extends Controller
         return Inertia::render('member/portal', [
             'user' => ['name' => $user->name, 'email' => $user->email],
             'member' => $member ? $this->presentMember($member) : null,
-            'portal' => $member ? $this->portalData($member) : null,
+            // Attendance, giving, requests and documents only once the membership is approved.
+            'portal' => $this->isApproved($member) ? $this->portalData($member) : null,
+            // Another member record already uses this login's email, so the form can't be used.
+            'emailTaken' => ! $member && $this->emailTaken($user),
             'tab' => $request->string('tab')->toString() ?: 'overview',
-            'church' => ['name' => config('church.name'), 'currency' => config('church.currency')],
+            'church' => ['name' => config('church.name'), 'email' => config('church.email'), 'currency' => config('church.currency')],
             'options' => [
                 'prayer_categories' => PrayerRequest::CATEGORIES,
                 'document_types' => DocumentRequest::TYPES,
@@ -76,6 +91,7 @@ class MemberPortalController extends Controller
             'date_of_birth' => $this->date($m->date_of_birth),
             'date_joined' => $this->date($m->date_joined),
             'baptism_date' => $this->date($m->baptism_date),
+            'submitted_at' => $m->created_at?->toIso8601String(),
         ];
     }
 
@@ -199,8 +215,7 @@ class MemberPortalController extends Controller
 
     public function storePrayerRequest(Request $request): RedirectResponse
     {
-        $member = $this->memberFor($request->user());
-        abort_unless($member, 404);
+        $member = $this->approvedMemberFor($request->user());
 
         $validated = $request->validate([
             'category' => ['required', Rule::in(PrayerRequest::CATEGORIES)],
@@ -229,8 +244,7 @@ class MemberPortalController extends Controller
 
     public function storeDocumentRequest(Request $request): RedirectResponse
     {
-        $member = $this->memberFor($request->user());
-        abort_unless($member, 404);
+        $member = $this->approvedMemberFor($request->user());
 
         $validated = $request->validate([
             'document_type' => ['required', Rule::in(DocumentRequest::TYPES)],
@@ -310,8 +324,7 @@ class MemberPortalController extends Controller
     /** CSV of the member's giving for a year (defaults to the current year). */
     public function givingStatement(Request $request): StreamedResponse
     {
-        $member = $this->memberFor($request->user());
-        abort_unless($member, 404);
+        $member = $this->approvedMemberFor($request->user());
 
         $year = (string) $request->integer('year', (int) now()->format('Y'));
         $rows = $this->giving($member)->filter(fn ($g) => str_starts_with((string) $g['date'], $year))->sortBy('date');
@@ -333,7 +346,11 @@ class MemberPortalController extends Controller
         }, "giving-statement-{$year}.csv", ['Content-Type' => 'text/csv']);
     }
 
-    /** First-time registration from the portal — always lands in the Pending queue. */
+    /**
+     * First-time registration from the portal (same form as the public
+     * "Join Our Family" page). It always lands in the Pending queue, linked to
+     * this login and registered with its email.
+     */
     public function store(Request $request): RedirectResponse
     {
         $user = $request->user();
@@ -342,25 +359,18 @@ class MemberPortalController extends Controller
             return back()->withErrors(['first_name' => 'You already have a membership record.']);
         }
 
-        $validated = $request->validate([
-            'first_name' => ['required', 'string', 'max:100'],
-            'middle_name' => ['nullable', 'string', 'max:100'],
-            'last_name' => ['required', 'string', 'max:100'],
-            'gender' => ['nullable', 'string', 'in:Male,Female,Other'],
-            'date_of_birth' => ['nullable', 'date', 'before:today'],
-            'marital_status' => ['nullable', 'string', 'in:Single,Married,Widowed,Divorced'],
-            'previous_church' => ['nullable', 'string', 'max:150'],
-            'previous_denomination' => ['nullable', 'string', 'max:100'],
-            'baptized' => ['boolean'],
-            ...$this->contactRules(),
-        ]);
+        // members.email is unique: a record made by staff or through the public form
+        // that could not be linked automatically must be linked by the church office.
+        if ($this->emailTaken($user)) {
+            throw ValidationException::withMessages(['email' => self::EMAIL_TAKEN_MESSAGE]);
+        }
+
+        $validated = $request->validate($this->memberRegistrationRules(), $this->memberRegistrationMessages());
 
         $member = Member::create([
-            ...$validated,
+            ...$this->memberRegistrationAttributes($validated, $request->file('photo')),
             'user_id' => $user->id,
             'email' => $user->email,
-            'status' => 'Pending',
-            'membership_type' => 'Regular Member',
             'reg_ref' => Member::nextRegRef(),
         ]);
 
@@ -373,8 +383,7 @@ class MemberPortalController extends Controller
 
     public function update(Request $request): RedirectResponse
     {
-        $member = $this->memberFor($request->user());
-        abort_unless($member, 404);
+        $member = $this->approvedMemberFor($request->user());
 
         $member->update($request->validate($this->contactRules()));
 
@@ -402,6 +411,27 @@ class MemberPortalController extends Controller
         }
 
         return $member;
+    }
+
+    /** Membership approved (Approved / Active): the portal is open. */
+    private function isApproved(?Member $member): bool
+    {
+        return $member !== null && in_array($member->status, Member::ACCEPTED, true);
+    }
+
+    /** The member record for this login, or 403 until the membership is approved. */
+    private function approvedMemberFor(User $user): Member
+    {
+        $member = $this->memberFor($user);
+        abort_unless($this->isApproved($member), 403, self::NOT_APPROVED_MESSAGE);
+
+        return $member;
+    }
+
+    /** True when a member record (linked to someone else or not) already uses this login's email. */
+    private function emailTaken(User $user): bool
+    {
+        return filled($user->email) && Member::where('email', $user->email)->exists();
     }
 
     /** @return array<string, array<int, mixed>> */

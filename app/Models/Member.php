@@ -40,6 +40,9 @@ class Member extends Model
         'Rejected' => 'Your membership registration was not approved. Please contact the church office.',
     ];
 
+    /** Shown when someone signs in, or registers again, before staff review their registration. */
+    public const PENDING_APPROVAL = 'Your registration has been received and is awaiting approval by the church office. We will email you once it has been reviewed.';
+
     protected $appends = ['full_name', 'initials'];
 
     /** The password chosen at registration never leaves the server. */

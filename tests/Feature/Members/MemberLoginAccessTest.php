@@ -104,6 +104,53 @@ test('suspended, inactive and rejected members cannot sign in and are told why',
     'rejected' => ['Rejected', 'Your membership registration was not approved. Please contact the church office.'],
 ]);
 
+test('a public registrant awaiting approval is told so when they try to sign in', function () {
+    Notification::fake();
+    $this->post(route('public-registration.store'), publicRegistrationPayload())->assertSessionHasNoErrors();
+
+    $this->post(route('login.store'), ['email' => 'ama@example.test', 'password' => 'Chosen#Pass2026'])
+        ->assertSessionHasErrors(['pending_approval' => Member::PENDING_APPROVAL]);
+    $this->assertGuest();
+
+    $this->postJson('/api/v1/auth/login', ['email' => 'ama@example.test', 'password' => 'Chosen#Pass2026', 'device_name' => 'Phone'])
+        ->assertStatus(422)
+        ->assertJsonPath('errors.pending_approval.0', Member::PENDING_APPROVAL);
+});
+
+test('a wrong password does not reveal that a registration is awaiting approval', function () {
+    Notification::fake();
+    $this->post(route('public-registration.store'), publicRegistrationPayload())->assertSessionHasNoErrors();
+
+    $this->post(route('login.store'), ['email' => 'ama@example.test', 'password' => 'Wrong#Pass2026'])
+        ->assertSessionHasErrors('email')
+        ->assertSessionDoesntHaveErrors(['pending_approval', 'account']);
+    $this->assertGuest();
+});
+
+test('a public registrant whose registration was suspended or rejected is told why when signing in', function (string $status) {
+    Notification::fake();
+    $this->post(route('public-registration.store'), publicRegistrationPayload())->assertSessionHasNoErrors();
+    Member::where('email', 'ama@example.test')->update(['status' => $status]);
+
+    $this->post(route('login.store'), ['email' => 'ama@example.test', 'password' => 'Chosen#Pass2026'])
+        ->assertSessionHasErrors(['account' => Member::LOCKED_OUT[$status]]);
+    $this->assertGuest();
+})->with(['Suspended', 'Rejected']);
+
+test('registering again with an email that is awaiting approval or not active explains why', function (string $status, string $errorKey, string $message) {
+    Notification::fake();
+    $this->post(route('public-registration.store'), publicRegistrationPayload())->assertSessionHasNoErrors();
+    Member::where('email', 'ama@example.test')->update(['status' => $status]);
+
+    $this->post(route('public-registration.store'), publicRegistrationPayload(['first_name' => 'Abena']))
+        ->assertSessionHasErrors(['email', $errorKey => $message]);
+
+    expect(Member::where('email', 'ama@example.test')->count())->toBe(1);
+})->with([
+    'pending' => ['Pending', 'pending_approval', Member::PENDING_APPROVAL],
+    'suspended' => ['Suspended', 'account', Member::LOCKED_OUT['Suspended']],
+]);
+
 test('a signed-in member who is suspended is signed out on their next request', function () {
     $user = lockableMemberLogin('Active');
     $user->createToken('Phone');
@@ -170,7 +217,7 @@ test('a portal registrant is emailed that their registration was received', func
     $user = User::factory()->create(['email' => 'portal@example.test']);
     $user->assignRole(RoleEnum::MEMBER->value);
 
-    $this->actingAs($user)->post(route('member.portal.store'), ['first_name' => 'Eric', 'last_name' => 'Mugisha', 'baptized' => false])->assertSessionHasNoErrors();
+    $this->actingAs($user)->post(route('member.portal.store'), portalRegistrationPayload())->assertSessionHasNoErrors();
 
     Notification::assertSentOnDemand(MemberRegistrationReceived::class, fn (MemberRegistrationReceived $n, array $channels, AnonymousNotifiable $notifiable) => emailedTo('portal@example.test')($n, $channels, $notifiable)
         && ! $n->choseSignInPassword);

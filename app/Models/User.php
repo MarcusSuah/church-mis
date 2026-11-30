@@ -15,12 +15,14 @@ use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Laravel\Fortify\Contracts\PasskeyUser;
 use Laravel\Fortify\PasskeyAuthenticatable;
 use Laravel\Fortify\TwoFactorAuthenticatable;
 use Laravel\Sanctum\HasApiTokens;
 use Spatie\Permission\Traits\HasRoles;
+use Symfony\Component\Mailer\Exception\TransportExceptionInterface;
 
 /**
  * @property int $id
@@ -59,6 +61,30 @@ class User extends Authenticatable implements MustVerifyEmail, PasskeyUser
     use HasApiTokens, HasFactory, HasRoles, Notifiable, PasskeyAuthenticatable, SoftDeletes, TwoFactorAuthenticatable;
 
     protected $guard_name = 'web';
+
+    /**
+     * Set (not saved) on a brand-new sign-up: if the mail server is unreachable, the
+     * account is still created and the user can resend the link from the verify-email
+     * page, instead of the sign-up failing after the account already exists.
+     */
+    public bool $toleratesVerificationMailFailure = false;
+
+    /**
+     * Send the email verification link. A mail failure is logged rather than thrown only
+     * for a new sign-up; an explicit "resend" still fails visibly so the user is not told
+     * a link was sent when it was not.
+     */
+    public function sendEmailVerificationNotification(): void
+    {
+        try {
+            parent::sendEmailVerificationNotification();
+        } catch (TransportExceptionInterface $e) {
+            if (! $this->toleratesVerificationMailFailure) {
+                throw $e;
+            }
+            Log::warning('Verification email could not be sent', ['user' => $this->id, 'error' => $e->getMessage()]);
+        }
+    }
 
     /**
      * Get the attributes that should be cast.

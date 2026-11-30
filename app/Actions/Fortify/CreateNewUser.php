@@ -39,6 +39,10 @@ class CreateNewUser implements CreatesNewUsers
             $user->assignRole(RoleEnum::MEMBER->value);
         }
 
+        // The verification email goes out right after this returns; a mail outage must not
+        // turn a successful sign-up into an error page.
+        $user->toleratesVerificationMailFailure = true;
+
         return $user;
     }
 }

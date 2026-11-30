@@ -16,23 +16,27 @@ import {
 import type { ChangeEvent, ReactNode } from 'react';
 import { useEffect, useMemo, useState } from 'react';
 import { formatLongDate } from '@/lib/format';
+import { store as portalStore } from '@/routes/member/portal';
 import { store as memberStore, update as memberUpdate } from '@/routes/members';
 import { store as publicStore } from '@/routes/public-registration';
 import type { Member } from '@/types';
 import { MINISTRIES } from '@/types/member';
 
 /**
- * The member registration wizard, shared by the public "Join Our Family" page
- * and the staff "Add / Edit member" dialog so both look and behave the same.
+ * The member registration wizard, shared by the public "Join Our Family" page,
+ * the member portal and the staff "Add / Edit member" dialog so they all look
+ * and behave the same.
  *
  *  - public: every field the church needs is required, consent must be ticked,
  *    and the registration lands in the Pending Registrations queue.
+ *  - portal: the same as public for someone who already has a login: no
+ *    password, and the email is the login's (shown, not editable).
  *  - staff: only first and last name are required (the office often adds
  *    people with partial details), there is an "Office use" box (Member ID,
  *    status, date joined, department, ministry) and no consent box.
  */
 
-export type WizardMode = 'public' | 'staff';
+export type WizardMode = 'public' | 'portal' | 'staff';
 
 type Child = { name: string; date_of_birth: string };
 
@@ -206,6 +210,22 @@ const REQUIRED: Record<WizardMode, Record<number, (keyof FormData)[]>> = {
         3: ['emergency_name', 'emergency_phone', 'emergency_relation'],
         4: ['consent'],
     },
+    portal: {
+        0: [
+            'first_name',
+            'last_name',
+            'gender',
+            'date_of_birth',
+            'phone',
+            'address',
+            'city',
+            'country',
+        ],
+        1: ['membership_type'],
+        2: [],
+        3: ['emergency_name', 'emergency_phone', 'emergency_relation'],
+        4: ['consent'],
+    },
     staff: {
         0: ['first_name', 'last_name'],
         1: ['status'],
@@ -237,7 +257,20 @@ const LABELS: Partial<Record<keyof FormData, string>> = {
 const today = () => new Date().toISOString().slice(0, 10);
 const dateInput = (v: string | null | undefined) => (v ? v.split('T')[0] : '');
 
-function initialData(mode: WizardMode, m?: Partial<Member> | null): FormData {
+function initialData(
+    mode: WizardMode,
+    m?: Partial<Member> | null,
+    account?: { name: string; email: string } | null,
+): FormData {
+    // Portal: start from the signed-in account's name and email.
+    if (!m && account) {
+        const [first = '', ...rest] = account.name.trim().split(/\s+/);
+        m = {
+            first_name: first,
+            last_name: rest.join(' '),
+            email: account.email,
+        };
+    }
     return {
         photo: null,
         first_name: m?.first_name ?? '',
@@ -325,6 +358,8 @@ type Props = {
     member?: Partial<Member> | null;
     /** Staff only: existing department names, offered as suggestions. */
     departments?: string[];
+    /** Portal only: the signed-in account (its email is the registration's email). */
+    account?: { name: string; email: string } | null;
     onSaved: (page: Page) => void;
     /** Shown at the left of the footer on the first step (e.g. a Cancel button). */
     footerStart?: ReactNode;
@@ -335,10 +370,12 @@ export default function RegistrationWizard({
     churchName,
     member = null,
     departments = [],
+    account = null,
     onSaved,
     footerStart,
 }: Props) {
     const staff = mode === 'staff';
+    const portal = mode === 'portal';
     const editing = staff && Boolean(member?.id);
     const required = REQUIRED[mode];
     const isRequired = (s: number, f: keyof FormData) =>
@@ -352,7 +389,7 @@ export default function RegistrationWizard({
         member?.photo_url ?? null,
     );
 
-    const form = useForm<FormData>(initialData(mode, member));
+    const form = useForm<FormData>(initialData(mode, member, account));
     const { data, setData } = form;
     const errors: Record<string, string> = {
         ...clientErrors,
@@ -408,11 +445,16 @@ export default function RegistrationWizard({
                         : `${LABELS[f] ?? f} is required.`;
             }
         }
-        if (s === 0 && data.email && !/^\S+@\S+\.\S+$/.test(data.email))
+        if (
+            s === 0 &&
+            !portal &&
+            data.email &&
+            !/^\S+@\S+\.\S+$/.test(data.email)
+        )
             next.email = 'Enter a valid email address.';
         if (
             s === 0 &&
-            !staff &&
+            mode === 'public' &&
             data.password_confirmation &&
             data.password !== data.password_confirmation
         )
@@ -492,8 +534,13 @@ export default function RegistrationWizard({
                 if (editing) payload._method = 'patch';
             } else {
                 payload.consent = consent;
-                payload.password = password;
-                payload.password_confirmation = password_confirmation;
+                if (portal) {
+                    // The login's email is used on the server.
+                    delete payload.email;
+                } else {
+                    payload.password = password;
+                    payload.password_confirmation = password_confirmation;
+                }
             }
             return payload as unknown as FormData;
         });
@@ -501,7 +548,9 @@ export default function RegistrationWizard({
             ? editing && member?.id
                 ? memberUpdate.url(member.id)
                 : memberStore.url()
-            : publicStore.url();
+            : portal
+              ? portalStore.url()
+              : publicStore.url();
         form.post(url, {
             forceFormData: true,
             preserveScroll: true,
@@ -739,18 +788,24 @@ export default function RegistrationWizard({
                             label="Email Address"
                             required={isRequired(0, 'email')}
                             error={errors.email}
-                            helper={`We'll use this to contact ${you}. Must be unique.`}
+                            helper={
+                                portal
+                                    ? 'Your sign-in email. Contact the church office to change it.'
+                                    : `We'll use this to contact ${you}. Must be unique.`
+                            }
                         >
                             <input
                                 {...input('email')}
                                 type="email"
                                 placeholder="name@email.com"
                                 autoComplete="email"
+                                readOnly={portal}
+                                aria-readonly={portal}
                             />
                         </Field>
                     </div>
 
-                    {!staff && (
+                    {mode === 'public' && (
                         <div className="grid gap-4 sm:grid-cols-2">
                             <Field
                                 label="Password"

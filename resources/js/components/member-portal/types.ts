@@ -32,6 +32,8 @@ export type PortalMember = {
     emergency_name: string | null;
     emergency_phone: string | null;
     emergency_relation: string | null;
+    /** When the registration was submitted. */
+    submitted_at: string | null;
 };
 
 export type PortalData = {

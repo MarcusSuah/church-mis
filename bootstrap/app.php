@@ -14,6 +14,8 @@ use App\Http\Middleware\TrackActivity;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
+use Illuminate\Foundation\Exceptions\RegisterErrorViewPaths;
+use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\Middleware\AddLinkHeadersForPreloadedAssets;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
@@ -65,10 +67,18 @@ return Application::configure(basePath: dirname(__DIR__))
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
-        // /api/* errors use the standard JSON envelope and never expose exception details (Phase 4).
-        $exceptions->render(fn (Throwable $e, Request $request) => $request->is('api/*')
-            ? ApiExceptionRenderer::render($e, $request)
-            : null);
+        // Every JSON error (all of /api/*, plus fetch/XHR calls on web routes) uses the standard
+        // envelope and never exposes exception details, even with APP_DEBUG on (Phase 4).
+        // A ready-made response thrown on a web route (e.g. a redirect) is left untouched.
+        $exceptions->render(function (Throwable $e, Request $request) {
+            if ($request->is('api/*')) {
+                return ApiExceptionRenderer::render($e, $request);
+            }
+
+            return $request->expectsJson() && ! $e instanceof HttpResponseException
+                ? ApiExceptionRenderer::render($e, $request)
+                : null;
+        });
 
         $exceptions->shouldRenderJsonWhen(
             fn (Request $request) => $request->is('api/*') || $request->expectsJson(),
@@ -76,9 +86,10 @@ return Application::configure(basePath: dirname(__DIR__))
 
         // Errors stay on the page: in-app (Inertia) requests get a toast and are
         // sent back to where they were; full page loads get a friendly error page.
+        // Server errors never show the debug page or stack trace in the browser, even with
+        // APP_DEBUG on: the full exception is written to the log (storage/logs, `php artisan pail`).
         $exceptions->respond(function (Response $response, Throwable $e, Request $request) {
             $status = $response->getStatusCode();
-            $debug500 = $status >= 500 && config('app.debug');
             $messages = [
                 401 => 'Please sign in to continue.',
                 402 => 'This feature is not available.',
@@ -91,10 +102,12 @@ return Application::configure(basePath: dirname(__DIR__))
                 500 => 'Something went wrong on our side. Please try again.',
                 503 => 'The system is under maintenance. Please try again shortly.',
             ];
-            if (! isset($messages[$status]) || $debug500 || $request->expectsJson()) {
+            if (! isset($messages[$status]) || $request->expectsJson()) {
                 return $response;
             }
-            $custom = $e instanceof HttpExceptionInterface && $e->getMessage() !== '' && $status !== 404
+            // Only HTTP exceptions carry a message meant for users; a server error's message
+            // (SQL, hostnames, file paths) must never reach the browser.
+            $custom = $e instanceof HttpExceptionInterface && $e->getMessage() !== '' && $status !== 404 && $status < 500
                 ? $e->getMessage() : $messages[$status];
 
             if ($request->header('X-Inertia') && $request->hasSession()) {
@@ -114,6 +127,12 @@ return Application::configure(basePath: dirname(__DIR__))
                 }
 
                 return $page;
+            }
+            // With APP_DEBUG on, $response is the debug page; swap in the branded view instead.
+            if ($status >= 500 && config('app.debug')) {
+                (new RegisterErrorViewPaths)();
+
+                return response()->view("errors::{$status}", [], $status, $response->headers->all());
             }
 
             return $response;

@@ -3,6 +3,7 @@
 namespace App\Actions\Auth;
 
 use App\Models\BlockedIp;
+use App\Models\Member;
 use App\Models\User;
 use App\Services\ActivityLogger;
 use Illuminate\Http\Request;
@@ -18,7 +19,10 @@ use Illuminate\Validation\ValidationException;
  *    message, so nobody can tell which emails have accounts);
  *  - rejected sign-ups and blocked or deactivated accounts are refused;
  *  - member-only logins whose member record is suspended, inactive or
- *    rejected are refused (error key "account").
+ *    rejected are refused (error key "account");
+ *  - someone who registered on the public form and has no login yet is told
+ *    the registration is awaiting approval (error key "pending_approval") or
+ *    why it can't be used, but only when the password they chose matches.
  */
 class AuthenticateUser
 {
@@ -33,7 +37,7 @@ class AuthenticateUser
 
         $user = User::where('email', $email)->first();
         if (! $user) {
-            Hash::check($password, self::DUMMY_HASH);
+            $this->refuseUnapprovedRegistration($request, $email, $password);
 
             return null;
         }
@@ -59,5 +63,37 @@ class AuthenticateUser
         }
 
         return $user;
+    }
+
+    /**
+     * A public registration has no login until staff approve it. When the email and the
+     * password chosen on the form match, explain why signing in isn't possible yet instead
+     * of the generic "credentials do not match". Exactly one hash check runs either way,
+     * so response times don't reveal which emails have registrations.
+     */
+    private function refuseUnapprovedRegistration(Request $request, string $email, string $password): void
+    {
+        $registration = Member::query()
+            ->whereNull('user_id')
+            ->whereNotNull('pending_password')
+            ->where('email', $email)
+            ->first(['id', 'status', 'pending_password']);
+
+        $passwordMatches = Hash::check($password, $registration?->getRawOriginal('pending_password') ?? self::DUMMY_HASH);
+        if (! $registration || ! $passwordMatches) {
+            return;
+        }
+
+        if (in_array($registration->status, Member::AWAITING_REVIEW, true)) {
+            ActivityLogger::log($request, 'login_failed', 'Registration awaiting approval tried to sign in', null, ['email' => $email]);
+
+            throw ValidationException::withMessages(['pending_approval' => Member::PENDING_APPROVAL]);
+        }
+
+        if ($lockout = Member::LOCKED_OUT[$registration->status] ?? null) {
+            ActivityLogger::log($request, 'login_failed', 'Member account not active tried to sign in', null, ['email' => $email, 'member_status' => $registration->status]);
+
+            throw ValidationException::withMessages(['account' => $lockout]);
+        }
     }
 }

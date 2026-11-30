@@ -1,293 +1,164 @@
-import { useForm } from '@inertiajs/react';
-import { CheckCircle2, Clock, ShieldAlert } from 'lucide-react';
-import type { FormEvent, ReactNode } from 'react';
-import InputError from '@/components/input-error';
-import { Button } from '@/components/ui/button';
-import {
-    Card,
-    CardContent,
-    CardDescription,
-    CardHeader,
-    CardTitle,
-} from '@/components/ui/card';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { store } from '@/routes/member/portal';
+import { CheckCircle2, Clock, Mail, ShieldAlert } from 'lucide-react';
+import RegistrationWizard from '@/components/members/registration-wizard';
+import { formatLongDate } from '@/lib/format';
+import type { PortalMember } from '@/components/member-portal/types';
 import type { Member } from '@/types';
 
-export type PortalUser = { name: string; email: string; status: string | null };
+type Account = { name: string; email: string };
+type Church = { name: string; email?: string | null };
 
-const CONTACT_FIELDS = [
-    'phone',
-    'alt_phone',
-    'address',
-    'city',
-    'state',
-    'country',
-    'occupation',
-    'employer',
-    'emergency_name',
-    'emergency_phone',
-    'emergency_relation',
-] as const;
+/* ------------------------------------------------------------------ */
+/*  No membership record yet → the public registration wizard          */
+/* ------------------------------------------------------------------ */
 
-type ContactField = (typeof CONTACT_FIELDS)[number];
-type ContactForm = Record<ContactField, string>;
+export function PortalRegistration({
+    account,
+    church,
+    emailTaken,
+}: {
+    account: Account;
+    church: Church;
+    emailTaken: boolean;
+}) {
+    if (emailTaken) {
+        return (
+            <section className="card p-5 sm:p-6">
+                <div className="flex items-start gap-3 text-sm">
+                    <ShieldAlert className="mt-0.5 size-5 shrink-0 text-warning" />
+                    <div>
+                        <h2 className="text-base font-semibold text-foreground">
+                            Your membership account needs approval
+                        </h2>
+                        <p className="mt-1 text-muted-foreground">
+                            Your membership account for{" "}
+                            <strong>{account.email}</strong> has been created successfully.
+                            Please contact the church office so they can approve your account.
+                        </p>
+                        <ContactLine church={church} />
+                    </div>
+                </div>
+            </section>
+        );
+    }
 
-const CONTACT_LABELS: Record<ContactField, string> = {
-    phone: 'Phone',
-    alt_phone: 'Alternative phone',
-    address: 'Street address',
-    city: 'City',
-    state: 'District / Province',
-    country: 'Country',
-    occupation: 'Occupation',
-    employer: 'Employer',
-    emergency_name: 'Emergency contact name',
-    emergency_phone: 'Emergency contact phone',
-    emergency_relation: 'Relationship',
-};
-
-function contactDefaults(member: Member | null): ContactForm {
-    return Object.fromEntries(
-        CONTACT_FIELDS.map((f) => [f, (member?.[f] as string | null) ?? '']),
-    ) as ContactForm;
+    return (
+        <section className="card p-5 sm:p-6">
+            <div className="mb-6">
+                <h2 className="text-lg font-bold text-foreground">
+                    Join Our Family
+                </h2>
+                <p className="mt-1 text-sm text-muted-foreground">
+                    Complete your membership registration. Your member portal
+                    opens once the church office has approved it (usually within
+                    3–5 working days).
+                </p>
+            </div>
+            <RegistrationWizard
+                mode="portal"
+                churchName={church.name}
+                account={account}
+                // The page reloads with the new (pending) registration.
+                onSaved={() => window.scrollTo({ top: 0 })}
+            />
+        </section>
+    );
 }
 
-function Field({
+/* ------------------------------------------------------------------ */
+/*  Registered but not approved (or not active) → status only          */
+/* ------------------------------------------------------------------ */
+
+export function RegistrationStatus({
+    member,
+    church,
+}: {
+    member: PortalMember;
+    church: Church;
+}) {
+    const awaiting = ['Pending', 'Under Review'].includes(member.status);
+
+    return (
+        <div className="space-y-6">
+            <StatusBanner status={member.status as Member['status']} />
+            <section className="card p-5 sm:p-6">
+                <h2 className="text-base font-semibold text-foreground">
+                    {awaiting
+                        ? 'Your registration is being reviewed'
+                        : 'Your member portal is not available'}
+                </h2>
+                <p className="mt-1 text-sm text-muted-foreground">
+                    {awaiting
+                        ? 'Your attendance, giving, prayer requests and documents will appear here once your membership has been approved.'
+                        : 'Your member portal opens again once your membership is active.'}
+                </p>
+                <dl className="mt-5 grid gap-x-6 gap-y-3 text-sm sm:grid-cols-2">
+                    <Detail label="Name" value={member.full_name} />
+                    <Detail label="Status" value={member.status} />
+                    <Detail
+                        label="Reference number"
+                        value={member.reg_ref}
+                        mono
+                    />
+                    <Detail
+                        label="Submitted"
+                        value={
+                            member.submitted_at
+                                ? formatLongDate(member.submitted_at)
+                                : null
+                        }
+                    />
+                    <Detail label="Email" value={member.email} />
+                    <Detail
+                        label="Membership type"
+                        value={member.membership_type}
+                    />
+                </dl>
+                <ContactLine church={church} />
+            </section>
+        </div>
+    );
+}
+
+function Detail({
     label,
-    error,
-    children,
+    value,
+    mono = false,
 }: {
     label: string;
-    error?: string;
-    children: ReactNode;
+    value: string | null | undefined;
+    mono?: boolean;
 }) {
     return (
-        <div className="grid gap-1.5">
-            <Label>{label}</Label>
-            {children}
-            <InputError message={error} />
+        <div>
+            <dt className="text-[11px] tracking-wide text-muted-foreground uppercase">
+                {label}
+            </dt>
+            <dd
+                className={`break-words text-foreground ${mono ? 'font-mono font-semibold' : ''}`}
+            >
+                {value || '—'}
+            </dd>
         </div>
     );
 }
 
-function ContactInputs({
-    data,
-    setData,
-    errors,
-}: {
-    data: ContactForm;
-    setData: (field: ContactField, value: string) => void;
-    errors: Partial<Record<string, string>>;
-}) {
+function ContactLine({ church }: { church: Church }) {
+    if (!church.email) {
+        return null;
+    }
     return (
-        <div className="grid gap-4 sm:grid-cols-2">
-            {CONTACT_FIELDS.map((field) => (
-                <Field
-                    key={field}
-                    label={CONTACT_LABELS[field]}
-                    error={errors[field]}
-                >
-                    <Input
-                        value={data[field]}
-                        onChange={(e) => setData(field, e.target.value)}
-                    />
-                </Field>
-            ))}
-        </div>
+        <p className="mt-5 flex items-center gap-2 text-xs text-muted-foreground">
+            <Mail className="size-3.5" />
+            Questions? Contact us at{' '}
+            <a
+                href={`mailto:${church.email}`}
+                className="text-accent hover:underline"
+            >
+                {church.email}
+            </a>
+        </p>
     );
 }
-
-/* ------------------------------------------------------------------ */
-/*  No membership record yet → registration form                      */
-/* ------------------------------------------------------------------ */
-
-export function RegistrationForm({ user }: { user: PortalUser }) {
-    const [first, ...rest] = user.name.trim().split(/\s+/);
-    const form = useForm({
-        first_name: first ?? '',
-        middle_name: '',
-        last_name: rest.join(' '),
-        gender: '',
-        date_of_birth: '',
-        marital_status: '',
-        previous_church: '',
-        previous_denomination: '',
-        baptized: false,
-        ...contactDefaults(null),
-    });
-
-    const submit = (e: FormEvent) => {
-        e.preventDefault();
-        form.post(store.url(), { preserveScroll: true });
-    };
-
-    const select =
-        'h-9 w-full rounded-md border border-input bg-transparent px-3 text-sm';
-
-    return (
-        <Card>
-            <CardHeader>
-                <CardTitle>Complete your membership registration</CardTitle>
-                <CardDescription>
-                    Your account ({user.email}) isn't linked to a membership
-                    record yet. Fill this in and the church office will review
-                    it.
-                </CardDescription>
-            </CardHeader>
-            <CardContent>
-                <form onSubmit={submit} className="space-y-6">
-                    <div className="grid gap-4 sm:grid-cols-3">
-                        <Field
-                            label="First name *"
-                            error={form.errors.first_name}
-                        >
-                            <Input
-                                required
-                                value={form.data.first_name}
-                                onChange={(e) =>
-                                    form.setData('first_name', e.target.value)
-                                }
-                            />
-                        </Field>
-                        <Field
-                            label="Middle name"
-                            error={form.errors.middle_name}
-                        >
-                            <Input
-                                value={form.data.middle_name}
-                                onChange={(e) =>
-                                    form.setData('middle_name', e.target.value)
-                                }
-                            />
-                        </Field>
-                        <Field
-                            label="Last name *"
-                            error={form.errors.last_name}
-                        >
-                            <Input
-                                required
-                                value={form.data.last_name}
-                                onChange={(e) =>
-                                    form.setData('last_name', e.target.value)
-                                }
-                            />
-                        </Field>
-                        <Field label="Gender" error={form.errors.gender}>
-                            <select
-                                className={select}
-                                value={form.data.gender}
-                                onChange={(e) =>
-                                    form.setData('gender', e.target.value)
-                                }
-                            >
-                                <option value="">—</option>
-                                <option>Male</option>
-                                <option>Female</option>
-                                <option>Other</option>
-                            </select>
-                        </Field>
-                        <Field
-                            label="Date of birth"
-                            error={form.errors.date_of_birth}
-                        >
-                            <Input
-                                type="date"
-                                value={form.data.date_of_birth}
-                                onChange={(e) =>
-                                    form.setData(
-                                        'date_of_birth',
-                                        e.target.value,
-                                    )
-                                }
-                            />
-                        </Field>
-                        <Field
-                            label="Marital status"
-                            error={form.errors.marital_status}
-                        >
-                            <select
-                                className={select}
-                                value={form.data.marital_status}
-                                onChange={(e) =>
-                                    form.setData(
-                                        'marital_status',
-                                        e.target.value,
-                                    )
-                                }
-                            >
-                                <option value="">—</option>
-                                <option>Single</option>
-                                <option>Married</option>
-                                <option>Widowed</option>
-                                <option>Divorced</option>
-                            </select>
-                        </Field>
-                    </div>
-
-                    <ContactInputs
-                        data={form.data}
-                        setData={(f, v) => form.setData(f, v)}
-                        errors={form.errors}
-                    />
-
-                    <div className="grid gap-4 sm:grid-cols-2">
-                        <Field
-                            label="Previous church"
-                            error={form.errors.previous_church}
-                        >
-                            <Input
-                                value={form.data.previous_church}
-                                onChange={(e) =>
-                                    form.setData(
-                                        'previous_church',
-                                        e.target.value,
-                                    )
-                                }
-                            />
-                        </Field>
-                        <Field
-                            label="Previous denomination"
-                            error={form.errors.previous_denomination}
-                        >
-                            <Input
-                                value={form.data.previous_denomination}
-                                onChange={(e) =>
-                                    form.setData(
-                                        'previous_denomination',
-                                        e.target.value,
-                                    )
-                                }
-                            />
-                        </Field>
-                    </div>
-
-                    <label className="flex items-center gap-2 text-sm">
-                        <input
-                            type="checkbox"
-                            checked={form.data.baptized}
-                            onChange={(e) =>
-                                form.setData('baptized', e.target.checked)
-                            }
-                        />
-                        I have been baptized
-                    </label>
-
-                    <Button type="submit" disabled={form.processing}>
-                        {form.processing
-                            ? 'Submitting…'
-                            : 'Submit registration'}
-                    </Button>
-                </form>
-            </CardContent>
-        </Card>
-    );
-}
-
-/* ------------------------------------------------------------------ */
-/*  Existing record → status, details, editable contact info           */
-/* ------------------------------------------------------------------ */
 
 export function StatusBanner({ status }: { status: Member['status'] }) {
     if (status === 'Pending' || status === 'Under Review') {

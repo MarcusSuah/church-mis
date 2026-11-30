@@ -32,3 +32,12 @@ test('does not send verification notification if email is verified', function ()
 
     Notification::assertNothingSent();
 });
+
+test('resending the verification email reports a mail failure instead of claiming the link was sent', function () {
+    useUnreachableMailServer();
+    $user = User::factory()->unverified()->create();
+
+    $response = $this->actingAs($user)->post(route('verification.send'));
+
+    $response->assertInternalServerError()->assertSessionMissing('status');
+});

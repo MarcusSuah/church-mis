@@ -1,4 +1,6 @@
 import { Link, useForm } from '@inertiajs/react';
+import { useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import Icon from '@/components/ssbcms/AppIcon';
 import { PdfButton } from '@/components/ssbcms/PdfViewer';
 import StatusBadge from '@/components/ssbcms/StatusBadge';
@@ -934,6 +936,24 @@ function DocumentsTab({
             },
         });
 
+    // Lock page scroll and allow Escape to close while the modal is open.
+    useEffect(() => {
+        if (!docRequestModal) return;
+
+        const previous = document.body.style.overflow;
+        document.body.style.overflow = 'hidden';
+
+        const onKey = (e: KeyboardEvent) => {
+            if (e.key === 'Escape') setDocRequestModal(false);
+        };
+        window.addEventListener('keydown', onKey);
+
+        return () => {
+            document.body.style.overflow = previous;
+            window.removeEventListener('keydown', onKey);
+        };
+    }, [docRequestModal, setDocRequestModal]);
+
     const available = [
         ...portal.issued_documents.map((d) => ({
             ...d,
@@ -1039,111 +1059,129 @@ function DocumentsTab({
                 ))}
             </div>
 
-            {docRequestModal && (
-                <div
-                    className="fixed inset-0 z-50 flex items-center justify-center p-4 fade-in"
-                    role="dialog"
-                    aria-modal="true"
-                >
+            {/*
+              Rendered through a portal: the `slide-up` wrapper applies a
+              transform, which would otherwise become the containing block
+              for `position: fixed` and push the modal out of the viewport.
+            */}
+            {docRequestModal &&
+                createPortal(
                     <div
-                        className="absolute inset-0 bg-black/50"
-                        onClick={() => setDocRequestModal(false)}
-                    />
-                    <div className="scale-in relative w-full max-w-md rounded-2xl border border-border bg-card shadow-xl">
-                        <div className="flex items-center justify-between border-b border-border p-5">
-                            <h2 className="text-lg font-bold text-foreground">
-                                Request a Document
-                            </h2>
-                            <button
-                                type="button"
-                                onClick={() => setDocRequestModal(false)}
-                                className="btn-ghost p-2"
-                                aria-label="Close"
-                            >
-                                <Icon name="XMarkIcon" size={18} />
-                            </button>
-                        </div>
-                        <div className="space-y-4 p-5">
-                            <div>
-                                <label className="label-text">
-                                    Document Type{' '}
-                                    <span className="text-danger">*</span>
-                                </label>
-                                <select
-                                    className="input-field"
-                                    value={form.data.document_type}
-                                    onChange={(e) =>
-                                        form.setData(
-                                            'document_type',
-                                            e.target.value,
-                                        )
-                                    }
+                        className="fade-in fixed inset-0 z-[100] flex items-center justify-center p-4"
+                        role="dialog"
+                        aria-modal="true"
+                        aria-labelledby="doc-request-title"
+                    >
+                        <div
+                            className="absolute inset-0 bg-black/50"
+                            onClick={() => setDocRequestModal(false)}
+                        />
+                        <div className="scale-in relative flex max-h-[90dvh] w-full max-w-md flex-col rounded-2xl border border-border bg-card shadow-xl">
+                            <div className="flex shrink-0 items-center justify-between border-b border-border p-5">
+                                <h2
+                                    id="doc-request-title"
+                                    className="text-lg font-bold text-foreground"
                                 >
-                                    <option value="">
-                                        Select document type...
-                                    </option>
-                                    {options.document_types.map((d) => (
-                                        <option key={d} value={d}>
-                                            {d}
+                                    Request a Document
+                                </h2>
+                                <button
+                                    type="button"
+                                    onClick={() => setDocRequestModal(false)}
+                                    className="btn-ghost p-2"
+                                    aria-label="Close"
+                                >
+                                    <Icon name="XMarkIcon" size={18} />
+                                </button>
+                            </div>
+
+                            <div className="space-y-4 overflow-y-auto p-5">
+                                <div>
+                                    <label className="label-text">
+                                        Document Type{' '}
+                                        <span className="text-danger">*</span>
+                                    </label>
+                                    <select
+                                        className="input-field w-full"
+                                        value={form.data.document_type}
+                                        onChange={(e) =>
+                                            form.setData(
+                                                'document_type',
+                                                e.target.value,
+                                            )
+                                        }
+                                    >
+                                        <option value="">
+                                            Select document type...
                                         </option>
-                                    ))}
-                                </select>
-                                {form.errors.document_type && (
-                                    <p className="error-text">
-                                        {form.errors.document_type}
-                                    </p>
-                                )}
-                            </div>
-                            <div>
-                                <label className="label-text">
-                                    Additional Notes
-                                </label>
-                                <textarea
-                                    rows={3}
-                                    className="input-field resize-none"
-                                    placeholder="Any specific requirements or purpose for this document..."
-                                    value={form.data.notes}
-                                    onChange={(e) =>
-                                        form.setData('notes', e.target.value)
-                                    }
-                                />
-                            </div>
-                            <div className="rounded-xl border border-info/20 bg-info/5 p-3">
-                                <p className="flex items-start gap-2 text-xs text-info">
-                                    <Icon
-                                        name="InformationCircleIcon"
-                                        size={14}
-                                        className="mt-0.5 shrink-0"
+                                        {options.document_types.map((d) => (
+                                            <option key={d} value={d}>
+                                                {d}
+                                            </option>
+                                        ))}
+                                    </select>
+                                    {form.errors.document_type && (
+                                        <p className="error-text">
+                                            {form.errors.document_type}
+                                        </p>
+                                    )}
+                                </div>
+                                <div>
+                                    <label className="label-text">
+                                        Additional Notes
+                                    </label>
+                                    <textarea
+                                        rows={3}
+                                        className="input-field w-full resize-none"
+                                        placeholder="Any specific requirements or purpose for this document..."
+                                        value={form.data.notes}
+                                        onChange={(e) =>
+                                            form.setData(
+                                                'notes',
+                                                e.target.value,
+                                            )
+                                        }
                                     />
-                                    Document requests are typically processed
-                                    within 3–5 business days. You will be
-                                    notified when your document is ready.
-                                </p>
+                                </div>
+                                <div className="rounded-xl border border-info/20 bg-info/5 p-3">
+                                    <p className="flex items-start gap-2 text-xs text-info">
+                                        <Icon
+                                            name="InformationCircleIcon"
+                                            size={14}
+                                            className="mt-0.5 shrink-0"
+                                        />
+                                        Document requests are typically
+                                        processed within 3–5 business days. You
+                                        will be notified when your document is
+                                        ready.
+                                    </p>
+                                </div>
+                            </div>
+
+                            <div className="flex shrink-0 items-center justify-end gap-3 border-t border-border p-5">
+                                <button
+                                    type="button"
+                                    onClick={() => setDocRequestModal(false)}
+                                    className="btn-outline"
+                                >
+                                    Cancel
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={submit}
+                                    disabled={
+                                        form.processing ||
+                                        !form.data.document_type
+                                    }
+                                    className="btn-primary"
+                                >
+                                    <Icon name="PaperAirplaneIcon" size={14} />
+                                    Submit Request
+                                </button>
                             </div>
                         </div>
-                        <div className="flex items-center justify-end gap-3 border-t border-border p-5">
-                            <button
-                                type="button"
-                                onClick={() => setDocRequestModal(false)}
-                                className="btn-outline"
-                            >
-                                Cancel
-                            </button>
-                            <button
-                                type="button"
-                                onClick={submit}
-                                disabled={
-                                    form.processing || !form.data.document_type
-                                }
-                                className="btn-primary"
-                            >
-                                <Icon name="PaperAirplaneIcon" size={14} />
-                                Submit Request
-                            </button>
-                        </div>
-                    </div>
-                </div>
-            )}
+                    </div>,
+                    document.body,
+                )}
         </div>
     );
 }

@@ -23,3 +23,18 @@ test('new users can register', function () {
     $this->assertAuthenticated();
     $response->assertRedirect(route('dashboard', absolute: false));
 });
+
+test('registration still succeeds when the verification email cannot be sent', function () {
+    useUnreachableMailServer();
+
+    $response = $this->post(route('register.store'), [
+        'name' => 'Test User',
+        'email' => 'test@example.com',
+        'password' => 'password',
+        'password_confirmation' => 'password',
+    ]);
+
+    $this->assertAuthenticated();
+    $response->assertRedirect(route('dashboard', absolute: false));
+    $this->assertDatabaseHas('users', ['email' => 'test@example.com', 'email_verified_at' => null]);
+});

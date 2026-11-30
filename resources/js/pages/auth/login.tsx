@@ -1,9 +1,8 @@
-import { Form, Head, usePage } from '@inertiajs/react';
-import { ShieldAlert } from 'lucide-react';
+import { Form, Head } from '@inertiajs/react';
+import AccountStatusDialog from '@/components/account-status-dialog';
 import InputError from '@/components/input-error';
 import PasswordInput from '@/components/password-input';
 import TextLink from '@/components/text-link';
-import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
@@ -24,13 +23,12 @@ export default function Login({
     canResetPassword,
     canRegister,
 }: Props) {
-    // Set when a signed-in member is suspended or deactivated and sent back here.
-    const accountNotice = usePage<{ errors: Record<string, string> }>().props
-        .errors?.account;
-
     return (
         <>
             <Head title="Log in" />
+
+            {/* Registration awaiting approval, or a suspended / inactive membership. */}
+            <AccountStatusDialog />
 
             <Form
                 {...store.form()}
@@ -39,21 +37,6 @@ export default function Login({
             >
                 {({ processing, errors }) => (
                     <>
-                        {/* Suspended / inactive membership: shown in the page, not as a toast. */}
-                        {(errors.account ?? accountNotice) && (
-                            <Alert
-                                variant="destructive"
-                                className="border-destructive/40 bg-destructive/5 text-destructive"
-                                data-test="account-notice"
-                            >
-                                <ShieldAlert />
-                                <AlertTitle>Account not active</AlertTitle>
-                                <AlertDescription>
-                                    {errors.account ?? accountNotice}
-                                </AlertDescription>
-                            </Alert>
-                        )}
-
                         <div className="grid gap-6">
                             <div className="grid gap-2">
                                 <Label htmlFor="email">Email address</Label>
